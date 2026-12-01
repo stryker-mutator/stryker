@@ -142,8 +142,8 @@ async function main() {
   );
   await instrument(
     {
-      './packages/vitest-runner/testResources/worker-reuse/src/math.orig.ts':
-        './packages/vitest-runner/testResources/worker-reuse/src/math.ts',
+      './packages/vitest-runner/testResources/worker-reuse/math.orig.ts':
+        './packages/vitest-runner/testResources/worker-reuse/math.ts',
     },
     '__stryker2__',
   );

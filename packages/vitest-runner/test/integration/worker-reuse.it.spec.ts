@@ -26,6 +26,7 @@ const piTest = 'tests/pi.spec.ts#pi should be 3.14';
 const addTest = 'tests/add.spec.ts#add should add two numbers';
 const sumTest = 'tests/sum.spec.ts#sum should sum up to n';
 const counterTest = 'tests/counter.spec.ts#counter should start at zero';
+const exitTest = 'exit-tests/exit.spec.ts#exit should not exit the worker';
 
 describe('VitestRunner with `reuseWorkers`', () => {
   let sandbox: TempTestDirectorySandbox;
@@ -73,7 +74,7 @@ describe('VitestRunner with `reuseWorkers`', () => {
   ): MutantRunOptions {
     return factory.mutantRunOptions({
       activeMutant: factory.mutant({ id }),
-      sandboxFileName: path.resolve(sandbox.tmpDir, 'src', 'math.ts'),
+      sandboxFileName: path.resolve(sandbox.tmpDir, 'math.ts'),
       mutantActivation: 'runtime',
       testFilter,
       hitLimit: 1000,
@@ -139,81 +140,113 @@ describe('VitestRunner with `reuseWorkers`', () => {
           MutantRunStatus.Survived,
         ]);
       });
-    });
-  });
 
-  it('should kill a static mutant and not apply it in the next run', async () => {
-    const sut = await createRunner();
+      it('should kill a static mutant and not apply it in the next run', async () => {
+        const sut = await createRunner({ pool });
 
-    const staticResult = await sut.mutantRun(
-      mutantRunOptions('0', [piTest], { mutantActivation: 'static' }),
-    );
-    const nextResult = await sut.mutantRun(
-      mutantRunOptions('2', [sumTest, piTest]),
-    );
+        const staticResult = await sut.mutantRun(
+          mutantRunOptions('0', [piTest], { mutantActivation: 'static' }),
+        );
+        const nextResult = await sut.mutantRun(
+          mutantRunOptions('2', [sumTest, piTest]),
+        );
 
-    assertions.expectKilled(staticResult);
-    assertions.expectSurvived(nextResult);
-    expect(await readVitestPoolWorkers()).lengthOf(1);
-  });
-
-  it('should not leak module state from one run into the next', async () => {
-    const sut = await createRunner();
-
-    const firstResult = await sut.mutantRun(
-      mutantRunOptions('2', [counterTest]),
-    );
-    const secondResult = await sut.mutantRun(
-      mutantRunOptions('8', [counterTest]),
-    );
-
-    assertions.expectSurvived(firstResult);
-    assertions.expectSurvived(secondResult);
-    expect(await readVitestPoolWorkers()).lengthOf(1);
-  });
-
-  it('should report a timeout when the hit limit is reached and recover in the next run', async () => {
-    const sut = await createRunner();
-
-    const infiniteLoopResult = await sut.mutantRun(
-      mutantRunOptions('9', [sumTest], { hitLimit: 10 }),
-    );
-    const nextResult = await sut.mutantRun(
-      mutantRunOptions('8', [sumTest], { hitLimit: 10 }),
-    );
-
-    assertions.expectTimeout(infiniteLoopResult);
-    expect(infiniteLoopResult.reason).contains('Hit limit reached');
-    assertions.expectKilled(nextResult);
-  });
-
-  (['perTest', 'all'] as const).forEach((coverageAnalysis) => {
-    it(`should report the same dry-run coverage as a runner without \`reuseWorkers\` (coverageAnalysis ${coverageAnalysis})`, async () => {
-      const options = factory.dryRunOptions({ coverageAnalysis });
-      const sut = await createRunner();
-      const actual = await sut.dryRun(options);
-      const freshRunner = await createRunner({ reuseWorkers: false });
-      const expected = await freshRunner.dryRun(options);
-
-      assertions.expectCompleted(actual);
-      assertions.expectCompleted(expected);
-      // Hit counts accumulate over test files with `isolate: false` (#6352), so compare the covered mutants
-      expect(coveredMutants(actual.mutantCoverage)).deep.eq(
-        coveredMutants(expected.mutantCoverage),
-      );
-      expect(coveredMutants(actual.mutantCoverage)).deep.eq({
-        static: ['0'],
-        perTest: {
-          [addTest]: ['1', '2'],
-          [sumTest]: ['3', '4', '5', '6', '7', '8', '9'],
-        },
+        assertions.expectKilled(staticResult);
+        assertions.expectSurvived(nextResult);
+        expect(await readVitestPoolWorkers()).lengthOf(1);
       });
-      expect(actual.tests.map(({ id }) => id).sort()).deep.eq([
-        addTest,
-        counterTest,
-        piTest,
-        sumTest,
-      ]);
+
+      it('should not leak module state from one run into the next', async () => {
+        const sut = await createRunner({ pool });
+
+        const firstResult = await sut.mutantRun(
+          mutantRunOptions('2', [counterTest]),
+        );
+        const secondResult = await sut.mutantRun(
+          mutantRunOptions('8', [counterTest]),
+        );
+
+        assertions.expectSurvived(firstResult);
+        assertions.expectSurvived(secondResult);
+        expect(await readVitestPoolWorkers()).lengthOf(1);
+      });
+
+      it('should report a timeout when the hit limit is reached and recover in the next run', async () => {
+        const sut = await createRunner({ pool });
+
+        const infiniteLoopResult = await sut.mutantRun(
+          mutantRunOptions('9', [sumTest], { hitLimit: 10 }),
+        );
+        const nextResult = await sut.mutantRun(
+          mutantRunOptions('8', [sumTest], { hitLimit: 10 }),
+        );
+
+        assertions.expectTimeout(infiniteLoopResult);
+        expect(infiniteLoopResult.reason).contains('Hit limit reached');
+        assertions.expectKilled(nextResult);
+      });
+
+      (['perTest', 'all'] as const).forEach((coverageAnalysis) => {
+        it(`should report the same dry-run coverage as a runner without \`reuseWorkers\` (coverageAnalysis ${coverageAnalysis})`, async () => {
+          const options = factory.dryRunOptions({ coverageAnalysis });
+          const sut = await createRunner({ pool });
+          const actual = await sut.dryRun(options);
+          const freshRunner = await createRunner({ pool, reuseWorkers: false });
+          const expected = await freshRunner.dryRun(options);
+
+          assertions.expectCompleted(actual);
+          assertions.expectCompleted(expected);
+          // Hit counts accumulate over test files with `isolate: false` (https://github.com/stryker-mutator/stryker-js/issues/6352), so compare the covered mutants
+          expect(coveredMutants(actual.mutantCoverage)).deep.eq(
+            coveredMutants(expected.mutantCoverage),
+          );
+          expect(coveredMutants(actual.mutantCoverage)).deep.eq({
+            static: ['0'],
+            perTest: {
+              [addTest]: ['1', '2'],
+              [sumTest]: ['3', '4', '5', '6', '7', '8', '9'],
+            },
+          });
+          expect(actual.tests.map(({ id }) => id).sort()).deep.eq([
+            addTest,
+            counterTest,
+            piTest,
+            sumTest,
+          ]);
+        });
+      });
+
+      it('should fail a test that calls `process.exit` in a later run like a runner without `reuseWorkers`, and keep the worker', async () => {
+        const sut = await createRunner({
+          pool,
+          configFile: 'vitest.exit.config.js',
+        });
+        await sut.mutantRun(mutantRunOptions('2', [addTest]));
+        const exitResult = await sut.mutantRun(
+          mutantRunOptions('2', [exitTest]),
+        );
+        const nextResult = await sut.mutantRun(
+          mutantRunOptions('2', [addTest]),
+        );
+        const poolWorkers = await readVitestPoolWorkers();
+        const freshRunner = await createRunner({
+          pool,
+          configFile: 'vitest.exit.config.js',
+          reuseWorkers: false,
+        });
+        const freshResult = await freshRunner.mutantRun(
+          mutantRunOptions('2', [exitTest]),
+        );
+
+        assertions.expectKilled(exitResult);
+        assertions.expectKilled(freshResult);
+        expect(exitResult.killedBy).deep.eq(freshResult.killedBy);
+        expect(exitResult.failureMessage).contains(
+          'process.exit unexpectedly called with "3"',
+        );
+        assertions.expectKilled(nextResult);
+        expect(poolWorkers).lengthOf(1);
+      });
     });
   });
 });
