@@ -6,6 +6,7 @@ import {
   beforeAll,
   afterEach,
   inject,
+  vi,
   RunnerTestSuite,
   RunnerTestCase,
 } from 'vitest';
@@ -23,7 +24,18 @@ const isGreaterThanVitest4Point1 = inject('isGreaterThanVitest4Point1');
 // Must match the separator the runner filters with; see test-helpers.ts
 const testNameSeparator = inject('testNameSeparator');
 
+const runId = inject('runId');
+// A reused Vitest pool worker keeps the modules of the previous run.
+// Reset them before the first test file of a run imports them.
+const runState = ns as { runId?: number };
+if (runId !== undefined && runState.runId !== runId) {
+  runState.runId = runId;
+  vi.resetModules();
+}
+
 if (mode === 'mutant') {
+  // A reused Vitest pool worker still holds the state of the previous run
+  ns.hitCount = undefined;
   beforeAll(() => {
     ns.hitCount = 0;
   });
@@ -31,6 +43,7 @@ if (mode === 'mutant') {
   if (mutantActivation === 'static') {
     ns.activeMutant = inject('activeMutant');
   } else {
+    ns.activeMutant = undefined;
     beforeAll(() => {
       ns.activeMutant = inject('activeMutant');
     });
@@ -107,6 +120,7 @@ declare module 'vitest' {
     mode: 'mutant' | 'dry-run';
     isGreaterThanVitest4Point1: boolean;
     testNameSeparator: string;
+    runId: number | undefined;
   }
   interface TaskMeta {
     hitCount: number | undefined;
