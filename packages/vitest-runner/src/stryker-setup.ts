@@ -34,8 +34,10 @@ if (runId !== undefined && runState.runId !== runId) {
 }
 
 if (mode === 'mutant') {
-  // A reused Vitest pool worker still holds the state of the previous run
-  ns.hitCount = undefined;
+  if (runId !== undefined) {
+    // A reused Vitest pool worker still holds the state of the previous run
+    ns.hitCount = undefined;
+  }
   beforeAll(() => {
     ns.hitCount = 0;
   });
@@ -43,7 +45,9 @@ if (mode === 'mutant') {
   if (mutantActivation === 'static') {
     ns.activeMutant = inject('activeMutant');
   } else {
-    ns.activeMutant = undefined;
+    if (runId !== undefined) {
+      ns.activeMutant = undefined;
+    }
     beforeAll(() => {
       ns.activeMutant = inject('activeMutant');
     });
