@@ -81,6 +81,8 @@ This applies only to Vitest projects that:
 
 It requires Vitest 4.0.16 or higher. In other cases, StrykerJS logs a warning and starts a new pool worker for each test run, as usual.
 
+This option is disabled by default because it is built on Vitest APIs that Vitest marks as experimental: the custom pool API and `vitest/worker`. A minor Vitest release can change these APIs, so you choose when to rely on them.
+
 Because the dependencies stay loaded, state that a dependency keeps in its own module (for example a cache in a library) is shared between test runs. Only enable this option when your tests also pass with `isolate: false` in a normal Vitest run.
 
 ## Non overridable options
