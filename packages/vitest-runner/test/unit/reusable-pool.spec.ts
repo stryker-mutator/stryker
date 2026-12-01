@@ -213,7 +213,58 @@ describe(ReusablePool.name, () => {
     it('should resolve when no stop is pending', async () => {
       await startWorker();
 
-      await sut.waitForPendingStops();
+      expect(await sut.waitForPendingStops()).true;
+    });
+
+    describe('when a stop does not settle in time', () => {
+      let clock: sinon.SinonFakeTimers;
+
+      beforeEach(() => {
+        clock = sinon.useFakeTimers();
+      });
+
+      afterEach(() => {
+        clock.restore();
+      });
+
+      async function stopNeverSettles() {
+        const worker = await startWorker();
+        worker.send(stopRequest);
+        const result = sut.waitForPendingStops();
+        await clock.tickAsync(500);
+        return { worker, result: await result };
+      }
+
+      it('should resolve with `false` after 500 ms', async () => {
+        const { result } = await stopNeverSettles();
+
+        expect(result).false;
+      });
+
+      it('should terminate the late worker instead of parking it when it stops', async () => {
+        const { worker } = await stopNeverSettles();
+        handles[0].respond({ type: 'stopped' });
+
+        await worker.stop();
+        await startWorker();
+
+        sinon.assert.calledOnce(handles[0].terminate);
+        expect(handles).lengthOf(2);
+      });
+
+      it('should terminate the late worker when it emits an error', async () => {
+        await stopNeverSettles();
+
+        handles[0].emit('error', new Error('crash'));
+
+        sinon.assert.calledOnce(handles[0].terminate);
+      });
+
+      it('should not wait for the late worker in the next wait', async () => {
+        await stopNeverSettles();
+
+        expect(await sut.waitForPendingStops()).true;
+      });
     });
   });
 

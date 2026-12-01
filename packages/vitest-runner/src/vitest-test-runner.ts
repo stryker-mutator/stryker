@@ -324,9 +324,13 @@ export class VitestTestRunner implements TestRunner {
     testFiles: explicitTestFiles,
   }: RunFilter = {}): Promise<DryRunResult> {
     await Promise.all(
-      [...this.reusablePools.values()].map((pool) =>
-        pool.waitForPendingStops(),
-      ),
+      [...this.reusablePools].map(async ([project, pool]) => {
+        if (!(await pool.waitForPendingStops())) {
+          this.log.debug(
+            `Vitest pool workers of project "${project.name}" did not stop in time; they will not be reused.`,
+          );
+        }
+      }),
     );
     this.resetContext();
     this.runId++;

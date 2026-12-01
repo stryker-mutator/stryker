@@ -9,6 +9,12 @@ import type {
 type Listener = (arg: any) => void;
 
 /**
+ * How long a test run waits for the stops of the previous run, in ms.
+ * A worker that did not stop by then is terminated instead of parked.
+ */
+const PENDING_STOP_TIMEOUT = 500;
+
+/**
  * A Vitest worker (a worker thread or a child process) that can be parked between test runs.
  */
 export interface VitestWorkerHandle {
@@ -53,7 +59,7 @@ interface ParkedWorker {
 export class ReusablePool implements PoolRunnerInitializer {
   private parked?: ParkedWorker;
   private readonly handles = new Set<VitestWorkerHandle>();
-  private readonly pendingStops = new Set<Promise<void>>();
+  private readonly pendingStops = new Map<Promise<void>, () => void>();
 
   constructor(
     public readonly name: string,
@@ -102,18 +108,32 @@ export class ReusablePool implements PoolRunnerInitializer {
 
   /**
    * Track a stop that Vitest requested, but did not finish yet.
+   * @param abandon Called when the stop did not settle in time.
    */
-  public addPendingStop(stopped: Promise<void>): void {
-    this.pendingStops.add(stopped);
+  public addPendingStop(stopped: Promise<void>, abandon: () => void): void {
+    this.pendingStops.set(stopped, abandon);
     void stopped.then(() => this.pendingStops.delete(stopped));
   }
 
   /**
    * Wait until the pool workers that Vitest requested to stop are parked or terminated.
    * Vitest does not wait for this before `vitest.start()` returns.
+   * @returns `false` when a stop did not settle within {@link PENDING_STOP_TIMEOUT}. That worker is not parked.
    */
-  public async waitForPendingStops(): Promise<void> {
-    await Promise.all(this.pendingStops);
+  public async waitForPendingStops(): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const settled = await Promise.race([
+      Promise.all(this.pendingStops.keys()).then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), PENDING_STOP_TIMEOUT);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!settled) {
+      this.pendingStops.forEach((abandon) => abandon());
+      this.pendingStops.clear();
+    }
+    return settled;
   }
 
   public async dispose(): Promise<void> {
@@ -154,6 +174,7 @@ export class ReusablePool implements PoolRunnerInitializer {
 class ReusablePoolWorker implements PoolWorker {
   #handle?: VitestWorkerHandle;
   #resolveStop?: () => void;
+  #abandoned = false;
   readonly #listeners: [string, Listener][] = [];
   #stopRequested = false;
   #stoppedCleanly = false;
@@ -191,6 +212,7 @@ class ReusablePoolWorker implements PoolWorker {
       this.#stopRequested = true;
       this.pool.addPendingStop(
         new Promise((resolve) => (this.#resolveStop = resolve)),
+        this.#abandon,
       );
     }
     this.#current.send(message);
@@ -223,7 +245,12 @@ class ReusablePoolWorker implements PoolWorker {
       .forEach(([event, listener]) => handle.off(event, listener));
     handle.detach(this.#stdout, this.#stderr);
     try {
-      if (this.#stopRequested && this.#stoppedCleanly && !this.#failed) {
+      if (
+        this.#stopRequested &&
+        this.#stoppedCleanly &&
+        !this.#failed &&
+        !this.#abandoned
+      ) {
         this.pool.park(handle, this.options);
       } else {
         await this.pool.terminate(handle);
@@ -246,6 +273,13 @@ class ReusablePoolWorker implements PoolWorker {
   readonly #onFailure = () => {
     this.#failed = true;
     this.#resolveStop?.();
+    if (this.#abandoned && this.#handle) {
+      void this.pool.terminate(this.#handle);
+    }
+  };
+
+  readonly #abandon = () => {
+    this.#abandoned = true;
   };
 
   get #current(): VitestWorkerHandle {

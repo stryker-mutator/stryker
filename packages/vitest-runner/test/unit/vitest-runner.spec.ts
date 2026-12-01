@@ -344,7 +344,7 @@ describe(VitestTestRunner.name, () => {
     });
 
     it('should wait for pending stops of the reusable pools before it starts a run', async () => {
-      let resolveStops!: () => void;
+      let resolveStops!: (settled: boolean) => void;
       const waitStub = sinon
         .stub(ReusablePool.prototype, 'waitForPendingStops')
         .returns(new Promise((resolve) => (resolveStops = resolve)));
@@ -354,9 +354,22 @@ describe(VitestTestRunner.name, () => {
       await new Promise((resolve) => setImmediate(resolve));
       sinon.assert.calledOnce(waitStub);
       sinon.assert.notCalled(vitestStub.start);
-      resolveStops();
+      resolveStops(true);
       await run;
 
+      sinon.assert.calledOnce(vitestStub.start);
+    });
+
+    it('should log at debug level when pending stops did not settle in time', async () => {
+      sinon.stub(ReusablePool.prototype, 'waitForPendingStops').resolves(false);
+      await sut.init();
+
+      await sut.mutantRun(factory.mutantRunOptions());
+
+      sinon.assert.calledWithExactly(
+        testInjector.logger.debug,
+        'Vitest pool workers of project "project" did not stop in time; they will not be reused.',
+      );
       sinon.assert.calledOnce(vitestStub.start);
     });
 
