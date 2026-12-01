@@ -12,10 +12,7 @@ class FakeWorkerHandle extends EventEmitter implements VitestWorkerHandle {
   public detach = sinon.stub();
   public terminate = sinon.stub<[], Promise<void>>().resolves();
 
-  constructor(
-    public readonly env: Partial<NodeJS.ProcessEnv>,
-    public readonly execArgv: string[],
-  ) {
+  constructor(public readonly options: PoolOptions) {
     super();
   }
 
@@ -39,10 +36,13 @@ describe(ReusablePool.name, () => {
     handles = [];
     stdout = new EventEmitter() as NodeJS.WritableStream;
     stderr = new EventEmitter() as NodeJS.WritableStream;
-    sut = new ReusablePool('stryker-threads', ({ env, execArgv }) => {
-      const handle = new FakeWorkerHandle(env, execArgv);
-      handles.push(handle);
-      return handle;
+    sut = new ReusablePool('stryker-threads', {
+      cacheFs: false,
+      create: (options) => {
+        const handle = new FakeWorkerHandle(options);
+        handles.push(handle);
+        return handle;
+      },
     });
   });
 
@@ -50,6 +50,7 @@ describe(ReusablePool.name, () => {
     return {
       env: { FOO: 'bar' },
       execArgv: ['--conditions=node'],
+      environment: { name: 'node', options: null },
       project: {
         vitest: { logger: { outputStream: stdout, errorStream: stderr } },
       },
@@ -144,13 +145,76 @@ describe(ReusablePool.name, () => {
     sinon.assert.calledOnce(handles[0].terminate);
   });
 
-  it('should terminate the Vitest worker when it did not answer the stop request (timeout)', async () => {
+  it('should terminate the Vitest worker on dispose when it did not answer the stop request (timeout)', async () => {
     const worker = await startWorker();
+    // Vitest's `PoolRunner.stop` throws on a timeout and never calls `worker.stop()`
     worker.send(stopRequest);
 
-    await worker.stop();
+    await sut.dispose();
 
     sinon.assert.calledOnce(handles[0].terminate);
+  });
+
+  it('should terminate the Vitest workers that are in use on dispose', async () => {
+    await startWorker();
+    await startWorker();
+
+    await sut.dispose();
+
+    sinon.assert.calledOnce(handles[0].terminate);
+    sinon.assert.calledOnce(handles[1].terminate);
+  });
+
+  it('should not terminate a Vitest worker again on dispose after it was terminated', async () => {
+    const worker = await startWorker();
+    await worker.stop();
+
+    await sut.dispose();
+
+    sinon.assert.calledOnce(handles[0].terminate);
+  });
+
+  it('should set `cacheFs` on its pool workers', () => {
+    const forksPool = new ReusablePool('stryker-forks', {
+      cacheFs: true,
+      create: (options) => new FakeWorkerHandle(options),
+    });
+
+    expect(forksPool.createPoolWorker(poolOptions()).cacheFs).true;
+    expect(sut.createPoolWorker(poolOptions()).cacheFs).false;
+  });
+
+  describe(ReusablePool.prototype.waitForPendingStops.name, () => {
+    it('should wait until a requested stop finished and the worker is parked', async () => {
+      const worker = await startWorker();
+      worker.send(stopRequest);
+      handles[0].respond({ type: 'stopped' });
+      let settled = false;
+      const pending = sut.waitForPendingStops().then(() => (settled = true));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(settled).false;
+
+      await worker.stop();
+      await pending;
+
+      await startWorker();
+      expect(handles).lengthOf(1);
+    });
+
+    it('should resolve when the worker exits after the stop request', async () => {
+      const worker = await startWorker();
+      worker.send(stopRequest);
+
+      handles[0].emit('exit', 1);
+
+      await sut.waitForPendingStops();
+    });
+
+    it('should resolve when no stop is pending', async () => {
+      await startWorker();
+
+      await sut.waitForPendingStops();
+    });
   });
 
   ['error', 'exit'].forEach((event) => {
@@ -171,7 +235,30 @@ describe(ReusablePool.name, () => {
 
     expect(handles).lengthOf(2);
     sinon.assert.calledOnce(handles[0].terminate);
-    expect(handles[1].env).deep.eq({ FOO: 'baz' });
+    expect(handles[1].options.env).deep.eq({ FOO: 'baz' });
+  });
+
+  it('should start a new Vitest worker when the test environment differs from the parked worker', async () => {
+    await stopCleanly(await startWorker(), handles[0]);
+
+    await startWorker(
+      poolOptions({ environment: { name: 'jsdom', options: null } }),
+    );
+
+    expect(handles).lengthOf(2);
+    sinon.assert.calledOnce(handles[0].terminate);
+  });
+
+  it('should start a new Vitest worker when the test environment options differ from the parked worker', async () => {
+    await stopCleanly(await startWorker(), handles[0]);
+
+    await startWorker(
+      poolOptions({
+        environment: { name: 'node', options: { url: 'http://x' } },
+      }),
+    );
+
+    expect(handles).lengthOf(2);
   });
 
   it('should start a new Vitest worker when the env has more keys than the parked worker', async () => {
@@ -191,11 +278,15 @@ describe(ReusablePool.name, () => {
     sinon.assert.calledOnce(handles[0].terminate);
   });
 
-  it('should reuse the parked worker when env and execArgv are equal but not the same instances', async () => {
+  it('should reuse the parked worker when env, execArgv and environment are equal but not the same instances', async () => {
     await stopCleanly(await startWorker(), handles[0]);
 
     await startWorker(
-      poolOptions({ env: { FOO: 'bar' }, execArgv: ['--conditions=node'] }),
+      poolOptions({
+        env: { FOO: 'bar' },
+        execArgv: ['--conditions=node'],
+        environment: { name: 'node', options: null },
+      }),
     );
 
     expect(handles).lengthOf(1);

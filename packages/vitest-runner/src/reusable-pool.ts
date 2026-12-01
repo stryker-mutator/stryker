@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'util';
+
 import type {
   PoolOptions,
   PoolRunnerInitializer,
@@ -10,8 +12,6 @@ type Listener = (arg: any) => void;
  * A Vitest worker (a worker thread or a child process) that can be parked between test runs.
  */
 export interface VitestWorkerHandle {
-  readonly env: Partial<NodeJS.ProcessEnv>;
-  readonly execArgv: string[];
   on(event: string, listener: Listener): void;
   off(event: string, listener: Listener): void;
   send(message: unknown): void;
@@ -26,14 +26,23 @@ export interface VitestWorkerHandle {
   terminate(): Promise<void>;
 }
 
-export type VitestWorkerHandleFactory = (
-  options: PoolOptions,
-) => VitestWorkerHandle;
+export interface VitestWorkerHandleFactory {
+  /**
+   * Same as `cacheFs` of Vitest's own pool worker for this kind of worker.
+   */
+  readonly cacheFs: boolean;
+  create(options: PoolOptions): VitestWorkerHandle;
+}
 
 interface WorkerResponse {
   __vitest_worker_response__?: boolean;
   type?: string;
   error?: unknown;
+}
+
+interface ParkedWorker {
+  handle: VitestWorkerHandle;
+  options: PoolOptions;
 }
 
 /**
@@ -42,58 +51,98 @@ interface WorkerResponse {
  * Use one instance per Vitest project: module caches and configs differ between projects.
  */
 export class ReusablePool implements PoolRunnerInitializer {
-  #parked?: VitestWorkerHandle;
+  private parked?: ParkedWorker;
+  private readonly handles = new Set<VitestWorkerHandle>();
+  private readonly pendingStops = new Set<Promise<void>>();
 
   constructor(
     public readonly name: string,
-    private readonly createHandle: VitestWorkerHandleFactory,
+    private readonly factory: VitestWorkerHandleFactory,
   ) {}
 
   public createPoolWorker(options: PoolOptions): PoolWorker {
-    return new ReusablePoolWorker(this.name, options, this);
+    return new ReusablePoolWorker(
+      this.name,
+      this.factory.cacheFs,
+      options,
+      this,
+    );
   }
 
   /**
-   * Take the parked worker if it was started with the same `env` and `execArgv`, otherwise start a new one.
+   * Take the parked worker if it was started with the same `env`, `execArgv` and test environment, otherwise start a new one.
    */
   public acquire(options: PoolOptions): VitestWorkerHandle {
-    const parked = this.#unpark();
-    if (
-      parked &&
-      isEqualEnv(parked.env, options.env) &&
-      isEqualArray(parked.execArgv, options.execArgv)
-    ) {
-      return parked;
+    const parked = this.unpark();
+    if (parked && isSameWorkerConfig(parked.options, options)) {
+      return parked.handle;
     }
-    void parked?.terminate();
-    return this.createHandle(options);
+    if (parked) {
+      void this.terminate(parked.handle);
+    }
+    const handle = this.factory.create(options);
+    this.handles.add(handle);
+    return handle;
   }
 
-  public park(handle: VitestWorkerHandle): void {
-    void this.#unpark()?.terminate();
-    handle.on('exit', this.#onParkedExit);
-    handle.on('error', this.#onParkedError);
-    this.#parked = handle;
+  public park(handle: VitestWorkerHandle, options: PoolOptions): void {
+    const previous = this.unpark();
+    if (previous) {
+      void this.terminate(previous.handle);
+    }
+    handle.on('exit', this.onParkedExit);
+    handle.on('error', this.onParkedError);
+    this.parked = { handle, options };
+  }
+
+  public async terminate(handle: VitestWorkerHandle): Promise<void> {
+    this.handles.delete(handle);
+    await handle.terminate();
+  }
+
+  /**
+   * Track a stop that Vitest requested, but did not finish yet.
+   */
+  public addPendingStop(stopped: Promise<void>): void {
+    this.pendingStops.add(stopped);
+    void stopped.then(() => this.pendingStops.delete(stopped));
+  }
+
+  /**
+   * Wait until the pool workers that Vitest requested to stop are parked or terminated.
+   * Vitest does not wait for this before `vitest.start()` returns.
+   */
+  public async waitForPendingStops(): Promise<void> {
+    await Promise.all(this.pendingStops);
   }
 
   public async dispose(): Promise<void> {
-    await this.#unpark()?.terminate();
+    this.unpark();
+    await Promise.all(
+      [...this.handles].map((handle) => this.terminate(handle)),
+    );
   }
 
-  #unpark(): VitestWorkerHandle | undefined {
-    const parked = this.#parked;
-    this.#parked = undefined;
-    parked?.off('exit', this.#onParkedExit);
-    parked?.off('error', this.#onParkedError);
+  private unpark(): ParkedWorker | undefined {
+    const parked = this.parked;
+    this.parked = undefined;
+    parked?.handle.off('exit', this.onParkedExit);
+    parked?.handle.off('error', this.onParkedError);
     return parked;
   }
 
-  readonly #onParkedExit = () => {
-    this.#unpark();
+  private readonly onParkedExit = () => {
+    const parked = this.unpark();
+    if (parked) {
+      this.handles.delete(parked.handle);
+    }
   };
 
-  readonly #onParkedError = () => {
-    void this.#unpark()?.terminate();
+  private readonly onParkedError = () => {
+    const parked = this.unpark();
+    if (parked) {
+      void this.terminate(parked.handle);
+    }
   };
 }
 
@@ -102,8 +151,9 @@ export class ReusablePool implements PoolRunnerInitializer {
  * It parks its worker only after a clean stop: the worker answered Vitest's `stop` request with `stopped` without an error.
  * In all other cases (forced stop, timeout, error, exit) it terminates the worker.
  */
-export class ReusablePoolWorker implements PoolWorker {
+class ReusablePoolWorker implements PoolWorker {
   #handle?: VitestWorkerHandle;
+  #resolveStop?: () => void;
   readonly #listeners: [string, Listener][] = [];
   #stopRequested = false;
   #stoppedCleanly = false;
@@ -113,6 +163,7 @@ export class ReusablePoolWorker implements PoolWorker {
 
   constructor(
     public readonly name: string,
+    public readonly cacheFs: boolean,
     private readonly options: PoolOptions,
     private readonly pool: ReusablePool,
   ) {
@@ -138,6 +189,9 @@ export class ReusablePoolWorker implements PoolWorker {
   public send(message: Parameters<PoolWorker['send']>[0]): void {
     if (message.type === 'stop') {
       this.#stopRequested = true;
+      this.pool.addPendingStop(
+        new Promise((resolve) => (this.#resolveStop = resolve)),
+      );
     }
     this.#current.send(message);
   }
@@ -168,10 +222,14 @@ export class ReusablePoolWorker implements PoolWorker {
       .splice(0)
       .forEach(([event, listener]) => handle.off(event, listener));
     handle.detach(this.#stdout, this.#stderr);
-    if (this.#stopRequested && this.#stoppedCleanly && !this.#failed) {
-      this.pool.park(handle);
-    } else {
-      await handle.terminate();
+    try {
+      if (this.#stopRequested && this.#stoppedCleanly && !this.#failed) {
+        this.pool.park(handle, this.options);
+      } else {
+        await this.pool.terminate(handle);
+      }
+    } finally {
+      this.#resolveStop?.();
     }
   }
 
@@ -187,29 +245,26 @@ export class ReusablePoolWorker implements PoolWorker {
 
   readonly #onFailure = () => {
     this.#failed = true;
+    this.#resolveStop?.();
   };
 
   get #current(): VitestWorkerHandle {
     if (!this.#handle) {
+      const message = 'The Vitest pool worker was torn down or never started';
       throw new Error(
-        'The Vitest pool worker was torn down or never started. This is a bug in StrykerJS.',
+        `${message}. This is a bug in StrykerJS. Please report this issue at https://github.com/stryker-mutator/stryker-js/issues/new?assignees=&labels=%F0%9F%90%9B+Bug&template=bug_report.md&title=${encodeURIComponent(
+          message,
+        )}.`,
       );
     }
     return this.#handle;
   }
 }
 
-function isEqualEnv(
-  a: Partial<NodeJS.ProcessEnv>,
-  b: Partial<NodeJS.ProcessEnv>,
-): boolean {
-  const aKeys = Object.keys(a);
+function isSameWorkerConfig(a: PoolOptions, b: PoolOptions): boolean {
   return (
-    aKeys.length === Object.keys(b).length &&
-    aKeys.every((key) => a[key] === b[key])
+    isDeepStrictEqual(a.env, b.env) &&
+    isDeepStrictEqual(a.execArgv, b.execArgv) &&
+    isDeepStrictEqual(a.environment, b.environment)
   );
-}
-
-function isEqualArray(a: string[], b: string[]): boolean {
-  return a.length === b.length && a.every((value, index) => value === b[index]);
 }

@@ -37,10 +37,7 @@ import {
 
 import { vitestWrapper, Vitest, TestProject } from './vitest-wrapper.js';
 import { ReusablePool } from './reusable-pool.js';
-import {
-  createForksWorkerHandle,
-  createThreadsWorkerHandle,
-} from './vitest-worker-handles.js';
+import { vitestWorkerHandleFactories } from './vitest-worker-handles.js';
 import {
   VITEST_MODERN_TEST_NAME_SEPARATOR,
   VITEST_LEGACY_TEST_NAME_SEPARATOR,
@@ -56,8 +53,6 @@ import {
 import { VitestRunnerOptionsWithStrykerOptions } from './vitest-runner-options-with-stryker-options.js';
 
 type StrykerNamespace = '__stryker__' | '__stryker2__';
-// The first version that exports `setupEnvironment` from `vitest/worker`
-const MIN_VITEST_VERSION_REUSE_WORKERS = '4.0.16';
 const STRYKER_SETUP = fileURLToPath(
   new URL('./stryker-setup.js', import.meta.url),
 );
@@ -86,8 +81,8 @@ export class VitestTestRunner implements TestRunner {
   ] as const;
   private ctx?: Vitest;
   private readonly options: VitestRunnerOptionsWithStrykerOptions;
-  readonly #reusablePools = new Map<TestProject, ReusablePool>();
-  #runId = 0;
+  private readonly reusablePools = new Map<TestProject, ReusablePool>();
+  private runId = 0;
   private localSetupFile = normalizeFileName(
     path.resolve(
       `./stryker-setup-${process.env.STRYKER_MUTATOR_WORKER ?? 0}.js`,
@@ -252,9 +247,10 @@ export class VitestTestRunner implements TestRunner {
   }
 
   #enableWorkerReuse(ctx: Vitest) {
-    if (semver.lt(vitestWrapper.version, MIN_VITEST_VERSION_REUSE_WORKERS)) {
+    // 4.0.16 is the first version that exports `setupEnvironment` from `vitest/worker`
+    if (!semver.gte(vitestWrapper.version, '4.0.16')) {
       this.log.warn(
-        `Vitest pool workers will not be reused: \`vitest.reuseWorkers\` requires Vitest ${MIN_VITEST_VERSION_REUSE_WORKERS} or higher, found ${vitestWrapper.version}.`,
+        `Vitest pool workers will not be reused: \`vitest.reuseWorkers\` requires Vitest 4.0.16 or higher, found ${vitestWrapper.version}.`,
       );
       return;
     }
@@ -266,13 +262,13 @@ export class VitestTestRunner implements TestRunner {
         );
         return;
       }
-      const pool =
-        project.config.pool === 'forks'
-          ? new ReusablePool('stryker-forks', createForksWorkerHandle)
-          : new ReusablePool('stryker-threads', createThreadsWorkerHandle);
+      const pool = new ReusablePool(
+        `stryker-${project.config.pool}`,
+        vitestWorkerHandleFactories[project.config.pool]!,
+      );
       project.config.pool = pool.name;
       project.config.poolRunner = pool;
-      this.#reusablePools.set(project, pool);
+      this.reusablePools.set(project, pool);
     });
   }
 
@@ -327,10 +323,15 @@ export class VitestTestRunner implements TestRunner {
     relatedFiles,
     testFiles: explicitTestFiles,
   }: RunFilter = {}): Promise<DryRunResult> {
+    await Promise.all(
+      [...this.reusablePools.values()].map((pool) =>
+        pool.waitForPendingStops(),
+      ),
+    );
     this.resetContext();
-    this.#runId++;
-    this.#reusablePools.forEach((_, project) =>
-      project.provide('runId', this.#runId),
+    this.runId++;
+    this.reusablePools.forEach((_, project) =>
+      project.provide('runId', this.runId),
     );
     this.ctx!.config.related =
       this.options.vitest.related && relatedFiles
@@ -476,7 +477,7 @@ export class VitestTestRunner implements TestRunner {
     });
     await this.ctx?.close();
     await Promise.all(
-      [...this.#reusablePools.values()].map((pool) => pool.dispose()),
+      [...this.reusablePools.values()].map((pool) => pool.dispose()),
     );
   }
 }
@@ -488,8 +489,11 @@ function reasonWorkersCannotBeReused(project: TestProject): string | undefined {
   if (project.config.isolate) {
     return 'it requires `isolate: false`';
   }
-  if (project.config.pool !== 'threads' && project.config.pool !== 'forks') {
+  if (!vitestWorkerHandleFactories[project.config.pool]) {
     return `it requires the \`threads\` or \`forks\` pool, found \`${project.config.pool}\``;
+  }
+  if (project.config.experimental?.viteModuleRunner === false) {
+    return 'it requires the Vite module runner (`experimental.viteModuleRunner: false` loads modules with native `import()`, which `vi.resetModules()` cannot evaluate again)';
   }
   return undefined;
 }

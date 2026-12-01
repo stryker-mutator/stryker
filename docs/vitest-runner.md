@@ -66,6 +66,8 @@ NOTE: The `vmForks` pool is not supported by Vitest versions below 1.0.0 since t
 
 ### `vitest.reuseWorkers` [`boolean`]
 
+_Since v10.2.0_
+
 Default: `false`
 
 Reuse the Vitest pool worker (the worker thread or child process that runs your tests) between test runs. By default, Vitest starts a new pool worker for each test run, so each mutant pays the cost of loading your dependencies again. With `reuseWorkers` enabled, the pool worker stays alive and only your project's modules are reloaded at the start of each test run. Your dependencies in `node_modules` stay loaded.
@@ -73,7 +75,8 @@ Reuse the Vitest pool worker (the worker thread or child process that runs your 
 This applies only to Vitest projects that:
 
 - set [`isolate: false`](https://vitest.dev/config/isolate),
-- use the `threads` or `forks` pool, and
+- use the `threads` or `forks` pool,
+- do not set `experimental.viteModuleRunner: false`, and
 - do not use browser mode.
 
 It requires Vitest 4.0.16 or higher. In other cases, StrykerJS logs a warning and starts a new pool worker for each test run, as usual.

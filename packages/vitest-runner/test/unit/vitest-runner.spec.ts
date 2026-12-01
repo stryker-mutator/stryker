@@ -304,6 +304,12 @@ describe(VitestTestRunner.name, () => {
           { browser: { enabled: true } as TestProject['config']['browser'] },
           'browser mode is enabled',
         ],
+        [
+          {
+            experimental: { viteModuleRunner: false },
+          } as Partial<TestProject['config']>,
+          'it requires the Vite module runner (`experimental.viteModuleRunner: false` loads modules with native `import()`, which `vi.resetModules()` cannot evaluate again)',
+        ],
       ] as const
     ).forEach(([config, reason]) => {
       it(`should log a warning and not reuse workers when ${reason}`, async () => {
@@ -335,6 +341,23 @@ describe(VitestTestRunner.name, () => {
         ['runId', 2],
       ]);
       sinon.assert.notCalled(isolatedProject.provide);
+    });
+
+    it('should wait for pending stops of the reusable pools before it starts a run', async () => {
+      let resolveStops!: () => void;
+      const waitStub = sinon
+        .stub(ReusablePool.prototype, 'waitForPendingStops')
+        .returns(new Promise((resolve) => (resolveStops = resolve)));
+      await sut.init();
+
+      const run = sut.mutantRun(factory.mutantRunOptions());
+      await new Promise((resolve) => setImmediate(resolve));
+      sinon.assert.calledOnce(waitStub);
+      sinon.assert.notCalled(vitestStub.start);
+      resolveStops();
+      await run;
+
+      sinon.assert.calledOnce(vitestStub.start);
     });
 
     it('should dispose the reusable pools after closing vitest', async () => {

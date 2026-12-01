@@ -6,7 +6,10 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { Worker } from 'worker_threads';
 
 import type { PoolOptions } from './vitest-wrapper.js';
-import type { VitestWorkerHandle } from './reusable-pool.js';
+import type {
+  VitestWorkerHandle,
+  VitestWorkerHandleFactory,
+} from './reusable-pool.js';
 
 const THREADS_WORKER = fileURLToPath(
   new URL('./workers/threads.js', import.meta.url),
@@ -25,9 +28,7 @@ function vitestWorkerUrl({ distPath }: PoolOptions): string {
   return pathToFileURL(require.resolve('vitest/worker')).href;
 }
 
-export function createThreadsWorkerHandle(
-  options: PoolOptions,
-): VitestWorkerHandle {
+function createThreadsWorkerHandle(options: PoolOptions): VitestWorkerHandle {
   const thread = new Worker(THREADS_WORKER, {
     env: options.env,
     execArgv: options.execArgv,
@@ -36,8 +37,6 @@ export function createThreadsWorkerHandle(
     workerData: { vitestWorkerUrl: vitestWorkerUrl(options) },
   });
   return {
-    env: options.env,
-    execArgv: options.execArgv,
     on: (event, listener) => thread.on(event, listener),
     off: (event, listener) => thread.off(event, listener),
     send: (message) => thread.postMessage(message),
@@ -57,9 +56,7 @@ export function createThreadsWorkerHandle(
   };
 }
 
-export function createForksWorkerHandle(
-  options: PoolOptions,
-): VitestWorkerHandle {
+function createForksWorkerHandle(options: PoolOptions): VitestWorkerHandle {
   const child = fork(FORKS_WORKER, [vitestWorkerUrl(options)], {
     env: options.env,
     execArgv: options.execArgv,
@@ -67,8 +64,6 @@ export function createForksWorkerHandle(
     serialization: 'advanced',
   });
   return {
-    env: options.env,
-    execArgv: options.execArgv,
     on: (event, listener) => child.on(event, listener),
     off: (event, listener) => child.off(event, listener),
     send: (message) =>
@@ -86,6 +81,16 @@ export function createForksWorkerHandle(
     terminate: () => terminateChildProcess(child),
   };
 }
+
+/**
+ * The Vitest pools that StrykerJS can replace with a `ReusablePool`, with their worker handles.
+ */
+export const vitestWorkerHandleFactories: Partial<
+  Record<string, VitestWorkerHandleFactory>
+> = {
+  threads: { cacheFs: false, create: createThreadsWorkerHandle },
+  forks: { cacheFs: true, create: createForksWorkerHandle },
+};
 
 function setRef(child: ChildProcess, ref: boolean) {
   const handles: (Partial<Record<'ref' | 'unref', () => void>> | null)[] = [
