@@ -231,7 +231,8 @@ describe(VitestTestRunner.name, () => {
     });
 
     it('should report the stack of an unhandled browser error', async () => {
-      const stack = 'RangeError: invalid offset\n    at offset (offset.js:4:2)';
+      const stack =
+        'RangeError: invalid offset\r\n    at offset (offset.js:4:2)';
       vitestStub.state.errorsSet.add({
         name: 'RangeError',
         message: 'invalid offset',
@@ -420,6 +421,22 @@ describe(VitestTestRunner.name, () => {
       assertions.expectErrored(result);
       expect(result.errorMessage).to.equal(
         'An error occurred outside of a test run: first error\nTypeError: second error\nfn@input.js:2:3',
+      );
+    });
+
+    it('should keep a changed message when the stack still has the original message', async () => {
+      const stack = 'Error: network unavailable\n    at load (page.js:3:1)';
+      vitestStub.state.errorsSet.add({
+        name: 'Error',
+        message: 'network',
+        stack,
+      });
+
+      const result = await sut.dryRun(factory.dryRunOptions());
+
+      assertions.expectErrored(result);
+      expect(result.errorMessage).to.equal(
+        `An error occurred outside of a test run: Error: network\n${stack}`,
       );
     });
 

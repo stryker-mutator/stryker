@@ -79,7 +79,11 @@ function formatUnhandledError(error: unknown): string {
       const header =
         typeof name === 'string' && name ? `${name}: ${message}` : message;
       if (typeof stack === 'string' && stack) {
-        return stack.startsWith(header) ? stack : `${header}\n${stack}`;
+        const hasHeader =
+          stack === header ||
+          stack.startsWith(`${header}\n`) ||
+          stack.startsWith(`${header}\r\n`);
+        return !header || hasHeader ? stack : `${header}\n${stack}`;
       }
       return header;
     }
