@@ -230,6 +230,22 @@ describe(VitestTestRunner.name, () => {
       expect(result.status).to.equal(MutantRunStatus.Survived);
     });
 
+    it('should report the stack of an unhandled browser error', async () => {
+      const stack = 'RangeError: invalid offset\n    at offset (offset.js:4:2)';
+      vitestStub.state.errorsSet.add({
+        name: 'RangeError',
+        message: 'invalid offset',
+        stack,
+      });
+
+      const result = await sut.mutantRun(factory.mutantRunOptions());
+
+      assertions.expectErrored(result);
+      expect(result.errorMessage).to.equal(
+        `An error occurred outside of a test run: ${stack}`,
+      );
+    });
+
     it('should provide the active mutant to vitest context', async () => {
       const options = factory.mutantRunOptions({
         activeMutant: factory.mutant({ id: '42' }),
@@ -388,6 +404,23 @@ describe(VitestTestRunner.name, () => {
   describe(VitestTestRunner.prototype.dryRun.name, () => {
     beforeEach(async () => {
       await sut.init();
+    });
+
+    it('should report serialized errors even without a stack or a working toString', async () => {
+      vitestStub.state.errorsSet.add({ message: 'first error' });
+      vitestStub.state.errorsSet.add({
+        name: 'TypeError',
+        message: 'second error',
+        stack: 'fn@input.js:2:3',
+        toString: 'Function<toString>',
+      });
+
+      const result = await sut.dryRun(factory.dryRunOptions());
+
+      assertions.expectErrored(result);
+      expect(result.errorMessage).to.equal(
+        'An error occurred outside of a test run: first error\nTypeError: second error\nfn@input.js:2:3',
+      );
     });
 
     it('should set related to the mutated files', async () => {

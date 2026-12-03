@@ -71,6 +71,22 @@ interface RunFilter {
   testFiles?: string[];
 }
 
+function formatUnhandledError(error: unknown): string {
+  if (error && typeof error === 'object' && !(error instanceof Error)) {
+    // Vitest serializes errors before sending them from the browser or worker.
+    const { name, message, stack } = error as Record<string, unknown>;
+    if (typeof message === 'string') {
+      const header =
+        typeof name === 'string' && name ? `${name}: ${message}` : message;
+      if (typeof stack === 'string' && stack) {
+        return stack.startsWith(header) ? stack : `${header}\n${stack}`;
+      }
+      return header;
+    }
+  }
+  return errorToString(error);
+}
+
 export class VitestTestRunner implements TestRunner {
   public static inject = [
     commonTokens.options,
@@ -349,7 +365,7 @@ export class VitestTestRunner implements TestRunner {
     ) {
       const errorText = [
         ...fileErrors,
-        ...[...this.ctx!.state.errorsSet].map(errorToString),
+        ...[...this.ctx!.state.errorsSet].map(formatUnhandledError),
       ].join('\n');
       return {
         status: DryRunStatus.Error,
