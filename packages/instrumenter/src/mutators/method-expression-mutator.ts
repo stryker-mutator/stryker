@@ -1,4 +1,4 @@
-import babel from '@babel/core';
+import * as babel from '@babel/core';
 
 import { deepCloneNode } from '../util/syntax-helpers.js';
 
@@ -33,7 +33,7 @@ const replacements = new Map([
 
 const noReverseRemplacements = ['getUTCDate', 'setUTCDate'];
 
-for (const [key, value] of Array.from(replacements)) {
+for (const [key, value] of replacements) {
   if (value && !noReverseRemplacements.includes(key)) {
     replacements.set(value, key);
   }
@@ -79,7 +79,6 @@ export const methodExpressionMutator: NodeMutator = {
           deepCloneNode(callee.object),
           types.identifier(newName),
           false,
-          callee.optional,
         )
       : types.optionalMemberExpression(
           deepCloneNode(callee.object),

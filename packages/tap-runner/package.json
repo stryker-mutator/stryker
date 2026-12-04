@@ -1,6 +1,6 @@
 {
   "name": "@stryker-mutator/tap-runner",
-  "version": "9.6.1",
+  "version": "10.1.1",
   "description": "A plugin to use the TAP (test anything protocol) test runner in Stryker, the JavaScript mutation testing framework",
   "files": [
     "dist/schema",
@@ -55,10 +55,10 @@
   },
   "devDependencies": {
     "@stryker-mutator/test-helpers": "workspace:*",
-    "@types/node": "24.12.4",
-    "ava": "7.0.0",
-    "tap": "21.7.1",
-    "tsx": "4.22.3"
+    "@types/node": "24.13.3",
+    "ava": "8.1.2",
+    "tap": "21.8.0",
+    "tsx": "4.23.15"
   },
   "peerDependencies": {
     "@stryker-mutator/core": "workspace:*"

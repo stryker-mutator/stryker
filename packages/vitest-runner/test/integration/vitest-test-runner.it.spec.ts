@@ -1,4 +1,5 @@
 import path from 'path';
+import fs from 'fs/promises';
 
 import {
   factory,
@@ -34,6 +35,43 @@ describe('VitestRunner integration', () => {
     await sandbox.dispose();
   });
 
+  describe('using the prefix-names project', () => {
+    const calcAdd = 'tests/calc.spec.ts#calc add';
+
+    beforeEach(async () => {
+      sandbox = new TempTestDirectorySandbox('prefix-names');
+      await sandbox.init();
+    });
+
+    it('should only run the tests of the test filter, not tests whose name starts with a filtered name', async () => {
+      await sut.init();
+      const runResult = await sut.mutantRun(
+        factory.mutantRunOptions({
+          activeMutant: factory.mutant({ id: '1' }),
+          sandboxFileName: path.resolve(sandbox.tmpDir, 'math.ts'),
+          mutantActivation: 'runtime',
+          testFilter: [calcAdd], // "calc add negative" fails, but isn't selected
+        }),
+      );
+      assertions.expectSurvived(runResult);
+      expect(runResult.nrOfTests).eq(1);
+    });
+
+    it('should select a test whose name has trailing whitespace', async () => {
+      await sut.init();
+      const runResult = await sut.mutantRun(
+        factory.mutantRunOptions({
+          activeMutant: factory.mutant({ id: '1' }),
+          sandboxFileName: path.resolve(sandbox.tmpDir, 'math.ts'),
+          mutantActivation: 'runtime',
+          testFilter: ['tests/calc.spec.ts#calc padded'],
+        }),
+      );
+      assertions.expectSurvived(runResult);
+      expect(runResult.nrOfTests).eq(1);
+    });
+  });
+
   describe('using the simple-project project', () => {
     const test1 = 'tests/add.spec.ts#add should be able to add two numbers';
     const test2 =
@@ -66,36 +104,42 @@ describe('VitestRunner integration', () => {
             fileName: path.resolve('tests/add.spec.ts'),
             name: 'add should be able to add two numbers',
             status: TestStatus.Success,
+            startPosition: { line: 4, column: 2 },
           },
           {
             id: test2,
             fileName: path.resolve('tests/add.spec.ts'),
             name: 'add should be able to add a negative number',
             status: TestStatus.Success,
+            startPosition: { line: 9, column: 2 },
           },
           {
             id: test3,
             fileName: path.resolve('tests/math.spec.ts'),
             name: 'math should be able negate a number',
             status: TestStatus.Success,
+            startPosition: { line: 12, column: 2 },
           },
           {
             id: test4,
             fileName: path.resolve('tests/math.spec.ts'),
             name: 'math should be able to add one to a number',
             status: TestStatus.Success,
+            startPosition: { line: 3, column: 2 },
           },
           {
             id: test5,
             fileName: path.resolve('tests/math.spec.ts'),
             name: 'math should be able to recognize a negative number',
             status: TestStatus.Success,
+            startPosition: { line: 21, column: 2 },
           },
           {
             id: test6,
             fileName: path.resolve('tests/pi.spec.ts'),
             name: 'pi should be 3.14',
             status: TestStatus.Success,
+            startPosition: { line: 4, column: 2 },
           },
         ]);
       });
@@ -137,6 +181,82 @@ describe('VitestRunner integration', () => {
           },
         });
       });
+    });
+
+    describe('test collection failures', () => {
+      const collectionFile = 'tests/collection-error.spec.ts';
+
+      it('should reject a baseline with an import error, even when other files pass', async () => {
+        await fs.writeFile(
+          'broken-module.ts',
+          'throw new Error("Cannot initialize module");',
+        );
+        await fs.writeFile(collectionFile, 'import "../broken-module";');
+        await sut.init();
+
+        const result = await sut.dryRun(factory.dryRunOptions());
+
+        assertions.expectErrored(result);
+        expect(result.errorMessage).contains('collection-error.spec.ts');
+        expect(result.errorMessage).contains('Cannot initialize module');
+      });
+
+      for (const duringDescribe of [false, true]) {
+        it(`should report a collection error ${duringDescribe ? 'in describe' : 'at import time'} instead of a surviving mutant`, async () => {
+          await fs.writeFile(
+            'checked-pi.ts',
+            `
+            import { pi } from './math';
+            if (pi !== 3.14) throw new Error('Cannot initialize module');
+            export { pi };
+          `,
+          );
+          await fs.writeFile(
+            collectionFile,
+            duringDescribe
+              ? `
+            import { describe, it, expect } from 'vitest';
+            import { pi } from '../math';
+            describe('pi', () => {
+              if (pi !== 3.14) throw new Error('Cannot initialize module');
+              it('loads', () => expect(pi).toBe(3.14));
+            });
+          `
+              : `
+            import { it, expect } from 'vitest';
+            import { pi } from '../checked-pi';
+            it('loads', () => expect(pi).toBe(3.14));
+          `,
+          );
+          await sut.init();
+          const baseline = await sut.dryRun(factory.dryRunOptions());
+          assertions.expectCompleted(baseline);
+          expect(baseline.tests).lengthOf(7);
+          expect(
+            baseline.tests.every(({ status }) => status === TestStatus.Success),
+          ).true;
+
+          const result = await sut.mutantRun(
+            factory.mutantRunOptions({
+              activeMutant: factory.mutant({ id: '0' }),
+              mutantActivation: 'static',
+              // Include a passing test to verify that it cannot hide the collection failure.
+              testFilter: [`${collectionFile}#`, test1],
+            }),
+          );
+
+          assertions.expectErrored(result);
+          expect(result.errorMessage).contains('collection-error.spec.ts');
+          expect(result.errorMessage).contains('Cannot initialize module');
+
+          const nextRun = await sut.dryRun(factory.dryRunOptions());
+          assertions.expectCompleted(nextRun);
+          expect(nextRun.tests).lengthOf(7);
+          expect(
+            nextRun.tests.every(({ status }) => status === TestStatus.Success),
+          ).true;
+        });
+      }
     });
 
     describe(VitestTestRunner.prototype.mutantRun.name, () => {

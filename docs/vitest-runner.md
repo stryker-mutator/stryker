@@ -54,15 +54,25 @@ Default: `true`
 
 If set to `true`, Vitest will only run tests that are related to the mutated files. It uses the [`related`](https://vitest.dev/guide/cli.html#vitest-related) under the hood. Disable this if your test files don't import your source files directly, for example when using API calls to call your server code in integration tests.
 
+### vitest.pool [`threads` | `forks` | `vmThreads` | `vmForks`]
+
+_Since v10.1.0_
+
+Default: `threads`
+
+Pool used to run tests in. Look at the [Vitest documentation](https://vitest.dev/config/pool) for more information.
+
+NOTE: The `vmForks` pool is not supported by Vitest versions below 1.0.0 since this was introduced in Vitest v1.
+
 ## Non overridable options
 
 The following options will be set by Stryker and cannot be overridden:
 
 ```javascript
 {
-  threads: true,
   coverage: { enabled: false },
-  singleThread: true,
+  includeTaskLocation: true,
+  maxWorkers: 1,
   watch: false,
   bail: options.disableBail ? 0 : 1,
   onConsoleLog: () => false,
@@ -70,12 +80,15 @@ The following options will be set by Stryker and cannot be overridden:
 ```
 
 As you can see, the vitest runner:
+
 - Will run your tests in a **single thread**  
   This is done because StrykerJS uses it's own [parallel workers](./parallel-workers.md).
 - Will **bail** on the first test failure (unless you set `disableBail` to `true`).  
   This is done to boost performance.
 - Will **disable code coverage reporting**  
   This is done because StrykerJS uses it's own [coverage analysis](./configuration.md#coverageanalysis-string), which _is_ supported.
+- Will **report the location of each test**  
+  This is done so [incremental mode](./incremental.md) can tell which tests changed.
 
 ## In-source testing
 
@@ -87,8 +100,8 @@ For example, you can add the Stryker disable comment (`// Stryker disable all`) 
  export function add(...args: number[]) {
    return args.reduce((a, b) => a + b, 0)
  }
- 
- 
+
+
  // in-source test suites
 +// Stryker disable all: Unit tests start here
  if (import.meta.vitest) {
@@ -98,7 +111,6 @@ For example, you can add the Stryker disable comment (`// Stryker disable all`) 
    })
  }
 ```
-
 
 ## Limitations
 

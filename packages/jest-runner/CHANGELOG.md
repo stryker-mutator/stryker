@@ -3,6 +3,31 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [10.1.1](https://github.com/stryker-mutator/stryker-js/compare/v10.1.0...v10.1.1) (2026-10-23)
+
+**Note:** Version bump only for package @stryker-mutator/jest-runner
+
+# [10.1.0](https://github.com/stryker-mutator/stryker-js/compare/v10.0.0...v10.1.0) (2026-10-23)
+
+### Features
+
+- add opt-in mutation-phase test timing diagnostics with sidecar reporter ([#5866](https://github.com/stryker-mutator/stryker-js/issues/5866)) ([201dce8](https://github.com/stryker-mutator/stryker-js/commit/201dce8efee34fa04e05b6474800a5d2fc8791d3))
+- **core:** report mutant `duration` in the mutation report ([#6252](https://github.com/stryker-mutator/stryker-js/issues/6252)) ([7284a4a](https://github.com/stryker-mutator/stryker-js/commit/7284a4a20daca496e49dfb9e534a4d2be41d0c2e)), closes [#5866](https://github.com/stryker-mutator/stryker-js/issues/5866) [#5866](https://github.com/stryker-mutator/stryker-js/issues/5866)
+
+# [10.0.0](https://github.com/stryker-mutator/stryker-js/compare/v9.6.1...v10.0.0) (2026-08-14)
+
+### Bug Fixes
+
+- **deps:** update dependency semver to v7.8.5 ([#6075](https://github.com/stryker-mutator/stryker-js/issues/6075)) ([f66c2fc](https://github.com/stryker-mutator/stryker-js/commit/f66c2fcde4dc7b0546880d261afac7edbc0527f4))
+
+### Features
+
+- **node:** drop support for Node.js 20, require Node.js 22 or higher ([#6002](https://github.com/stryker-mutator/stryker-js/issues/6002)) ([425cb9f](https://github.com/stryker-mutator/stryker-js/commit/425cb9f7306d4c86b30a90f955c82429a465487b))
+
+### BREAKING CHANGES
+
+- **node:** Node.js 20 is no longer supported, please use Node.js 22 or higher.
+
 ## [9.6.1](https://github.com/stryker-mutator/stryker-js/compare/v9.6.0...v9.6.1) (2026-04-10)
 
 **Note:** Version bump only for package @stryker-mutator/jest-runner
