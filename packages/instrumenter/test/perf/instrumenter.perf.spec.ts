@@ -1,5 +1,4 @@
 import { promises as fsPromises } from 'fs';
-import { platform } from 'os';
 
 import { testInjector } from '@stryker-mutator/test-helpers';
 import { expect } from 'chai';
