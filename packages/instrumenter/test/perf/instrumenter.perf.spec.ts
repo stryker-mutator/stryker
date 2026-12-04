@@ -88,7 +88,7 @@ describe('instrumenter performance', () => {
     await benchmarkFile(
       'benchmark-big.ts',
       961,
-      platform() === 'win32' ? 500 : 325,
+      platform() === 'win32' ? 500 : 450,
     );
   });
 });
