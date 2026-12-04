@@ -1,10 +1,10 @@
 // Jest Snapshot v1, https://goo.gl/fbAQLP
 
-exports[`After running stryker on jest-react-enzyme-ts project should report expected scores 1`] = `
+exports[`Verify stryker has ran correctly should report correct score 1`] = `
 Object {
   "compileErrors": 0,
   "ignored": 0,
-  "killed": 2,
+  "killed": 7,
   "mutationScore": 100,
   "mutationScoreBasedOnCoveredCode": 100,
   "noCoverage": 0,
@@ -12,11 +12,11 @@ Object {
   "runtimeErrors": 0,
   "survived": 0,
   "timeout": 0,
-  "totalCovered": 2,
-  "totalDetected": 2,
+  "totalCovered": 7,
+  "totalDetected": 7,
   "totalInvalid": 0,
-  "totalMutants": 2,
+  "totalMutants": 7,
   "totalUndetected": 0,
-  "totalValid": 2,
+  "totalValid": 7,
 }
 `;
