@@ -438,6 +438,33 @@ describe('expressionMutantPlacer', () => {
         // Assert
         expect(result).eq('next,first,second');
       });
+
+      it('should keep the name of an anonymous arrow function named __proto__', () => {
+        // Arrange
+        const ast = parseJS('let __proto__ = () => {}; __proto__.name;');
+        const functionExpression =
+          findNodePath<babel.types.ArrowFunctionExpression>(ast, (p) =>
+            p.isArrowFunctionExpression(),
+          );
+        const mutant = createMutant({
+          id: '4',
+          original: functionExpression.node,
+          replacement: types.identifier('bar'),
+        });
+
+        // Act
+        expressionMutantPlacer.place(
+          functionExpression,
+          new Map([[mutant, mutant.applied(functionExpression.node)]]),
+        );
+        const result = runInNewContext(generator(ast).code, {
+          stryMutAct_9fa48: () => false,
+          stryCov_9fa48: () => true,
+        });
+
+        // Assert
+        expect(result).eq('__proto__');
+      });
     });
   });
 });
