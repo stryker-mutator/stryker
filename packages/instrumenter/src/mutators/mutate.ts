@@ -9,6 +9,7 @@ import { arrowFunctionMutator } from './arrow-function-mutator.js';
 import { booleanLiteralMutator } from './boolean-literal-mutator.js';
 import { emptyExpressionMutator } from './empty-expression-mutator.js';
 import { equalityOperatorMutator } from './equality-operator-mutator.js';
+import { exceptionInjectionMutator } from './exception-injection-mutator.js';
 import { methodExpressionMutator } from './method-expression-mutator.js';
 import { logicalOperatorMutator } from './logical-operator-mutator.js';
 import { objectLiteralMutator } from './object-literal-mutator.js';
@@ -28,6 +29,7 @@ export const allMutators: NodeMutator[] = [
   conditionalExpressionMutator,
   emptyExpressionMutator,
   equalityOperatorMutator,
+  exceptionInjectionMutator,
   logicalOperatorMutator,
   methodExpressionMutator,
   objectLiteralMutator,

@@ -30,6 +30,7 @@ export function createTransformerOptions(
 ): TransformerOptions {
   return {
     excludedMutations: [],
+    optInMutations: [],
     ignorers: [],
     ...overrides,
   };

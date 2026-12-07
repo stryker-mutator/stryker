@@ -208,6 +208,14 @@
             "type": "string"
           },
           "default": []
+        },
+        "optInMutations": {
+          "description": "Specify opt-in mutator names (mutators disabled by default, such as \"ExceptionInjection\") to enable in addition to the default mutators.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         }
       }
     },

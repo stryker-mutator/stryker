@@ -155,6 +155,58 @@ describe('babel-transformer', () => {
     });
   });
 
+  describe('opt-in mutations', () => {
+    let optInMutator: NodeMutator;
+
+    beforeEach(() => {
+      optInMutator = {
+        ...fooMutator,
+        name: 'OptInFoo',
+        disabledByDefault: true,
+      };
+      mutators = [optInMutator, plusMutator];
+    });
+
+    it('should skip disabledByDefault mutators when not listed in optInMutations', () => {
+      const ast = createJSAst({ rawContent: 'foo = bar + baz;' });
+      act(ast);
+      expect(
+        mutantCollector.mutants.filter((m) => m.mutatorName === 'OptInFoo'),
+      ).lengthOf(0);
+      expect(
+        mutantCollector.mutants.filter((m) => m.mutatorName === 'Plus'),
+      ).lengthOf(1);
+    });
+
+    it('should run disabledByDefault mutators when listed in optInMutations', () => {
+      const ast = createJSAst({ rawContent: 'foo = bar + baz;' });
+      context.options.optInMutations = ['OptInFoo'];
+      act(ast);
+      expect(
+        mutantCollector.mutants.filter((m) => m.mutatorName === 'OptInFoo'),
+      ).lengthOf(1);
+    });
+
+    it('should honor excludedMutations even when the same mutator is listed in optInMutations', () => {
+      const ast = createJSAst({ rawContent: 'foo' });
+      context.options.optInMutations = ['OptInFoo'];
+      context.options.excludedMutations = ['OptInFoo'];
+      act(ast);
+      expect(mutantCollector.mutants).lengthOf(1);
+      expect(mutantCollector.mutants[0].ignoreReason).eq(
+        'Ignored because of excluded mutation "OptInFoo"',
+      );
+    });
+
+    it('should not warn on Stryker disable directives targeting an inactive opt-in mutator', () => {
+      const ast = createJSAst({
+        rawContent: '// Stryker disable next-line OptInFoo\nfoo;',
+      });
+      act(ast);
+      expect(context.logger.warn).not.called;
+    });
+  });
+
   describe('mutant filtering', () => {
     let filterResult: boolean;
     let filterCalls: Array<readonly Mutable[]>;

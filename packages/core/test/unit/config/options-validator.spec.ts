@@ -87,6 +87,7 @@ describe(OptionsValidator.name, () => {
         ],
         mutator: {
           excludedMutations: [],
+          optInMutations: [],
           plugins: null,
         },
         plugins: ['@stryker-mutator/*'],
