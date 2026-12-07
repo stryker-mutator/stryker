@@ -51,11 +51,19 @@ export const transformBabel: AstTransformer<ScriptFormat> = (
   // Create a placementMap for the mutation switching bookkeeping
   const placementMap: PlacementMap = new Map();
 
-  // Create the bookkeeper responsible for the // Stryker ... directives
+  // Create the bookkeeper responsible for the // Stryker ... directives.
+  // Pass all known mutators (including opt-in ones) so disable directives for an
+  // opt-in mutator do not emit spurious unknown-mutator warnings when it is off.
   const directiveBookkeeper = new DirectiveBookkeeper(
     logger,
     mutators,
     originFileName,
+  );
+
+  // Skip disabled-by-default mutators unless explicitly opted in.
+  const optInMutations = new Set(options.optInMutations ?? []);
+  const activeMutators = mutators.filter(
+    (mutator) => !mutator.disabledByDefault || optInMutations.has(mutator.name),
   );
 
   // The ignorer bookkeeper is responsible for keeping track of the ignored node and the reason why it is ignored
@@ -63,8 +71,10 @@ export const transformBabel: AstTransformer<ScriptFormat> = (
 
   // Mutant-filter bookkeeping. When no mutator declares a `filter` we bypass
   // all of this and traversal cost matches the unfiltered case.
-  const mutatorsByName = new Map(mutators.map((m) => [m.name, m] as const));
-  const hasAnyMutatorFilter = mutators.some((mutator) => mutator.filter);
+  const mutatorsByName = new Map(
+    activeMutators.map((m) => [m.name, m] as const),
+  );
+  const hasAnyMutatorFilter = activeMutators.some((mutator) => mutator.filter);
   // Stack of `mutantCollector.mutants.length` captured on enter. The slice
   // [subtreeStart, mutants.length) on exit yields every mutant collected in
   // the subtree in O(1) — no need to re-traverse descendants.
@@ -256,7 +266,7 @@ export const transformBabel: AstTransformer<ScriptFormat> = (
    * Generate mutants for the current node.
    */
   function* mutate(node: NodePath): Iterable<Mutable> {
-    for (const mutator of mutators) {
+    for (const mutator of activeMutators) {
       for (const replacement of mutator.mutate(node, { isExpressionContext })) {
         yield {
           replacement,

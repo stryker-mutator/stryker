@@ -13,4 +13,9 @@ export interface NodeMutator {
   ): Iterable<types.Node>;
   filter?(mutantsInScope: Mutable[]): boolean;
   readonly name: string;
+  /**
+   * When `true`, this mutator is skipped unless explicitly enabled via
+   * `mutator.optInMutations`.
+   */
+  readonly disabledByDefault?: boolean;
 }

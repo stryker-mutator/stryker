@@ -158,6 +158,62 @@ describe('instrumenter integration', () => {
     });
   });
 
+  describe('opt-in ExceptionInjection mutator', () => {
+    const sampleCode = [
+      'export const double = (x) => x * 2;',
+      'export function work(x) {',
+      '  const doubled = double(x);',
+      '  return doubled + 1;',
+      '}',
+    ].join('\n');
+
+    it('should not emit ExceptionInjection mutants by default', async () => {
+      const result = await sut.instrument(
+        [{ name: 'sample.js', content: sampleCode, mutate: true }],
+        createInstrumenterOptions(),
+      );
+      expect(
+        result.mutants.filter((m) => m.mutatorName === 'ExceptionInjection'),
+      ).lengthOf(0);
+    });
+
+    it('should emit and place ExceptionInjection mutants when opted in via optInMutations', async () => {
+      const result = await sut.instrument(
+        [{ name: 'sample.js', content: sampleCode, mutate: true }],
+        createInstrumenterOptions({ optInMutations: ['ExceptionInjection'] }),
+      );
+      const exceptionMutants = result.mutants.filter(
+        (m) => m.mutatorName === 'ExceptionInjection',
+      );
+      // 1 expression-bodied arrow + 1 function body entry + 1 post-work return statement
+      expect(exceptionMutants).lengthOf(3);
+      expect(result.files[0].content).include(
+        'throw new Error("Stryker: injected exception")',
+      );
+    });
+
+    it('should instrument TypeScript functions with explicit return types without adding unreachable statements', async () => {
+      const tsCode = [
+        'export const add = (a: number, b: number): number => a + b;',
+        'export async function fetchName(id: string): Promise<string> {',
+        '  const normalized = id.trim();',
+        '  return normalized;',
+        '}',
+      ].join('\n');
+      const result = await sut.instrument(
+        [{ name: 'sample.ts', content: tsCode, mutate: true }],
+        createInstrumenterOptions({ optInMutations: ['ExceptionInjection'] }),
+      );
+      const exceptionMutants = result.mutants.filter(
+        (m) => m.mutatorName === 'ExceptionInjection',
+      );
+      expect(exceptionMutants).lengthOf(3);
+      expect(result.files[0].content).not.include(
+        'throw new Error("Stryker: injected exception");\n    return',
+      );
+    });
+  });
+
   async function arrangeAndActAssert(
     file: Omit<File, 'content'> | string,
     options = createInstrumenterOptions(),
